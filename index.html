@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Прогноз погоды</title>
+  <style>
+    .weather-app {
+      max-width: 800px;
+      margin: 0 auto;
+      padding: 20px;
+      font-family: Arial, sans-serif;
+    }
+    
+    .search-container {
+      position: relative;
+      margin: 20px 0;
+    }
+    
+    input {
+      width: 100%;
+      padding: 10px;
+      font-size: 16px;
+    }
+    
+    .search-results {
+      position: absolute;
+      width: 100%;
+      background: white;
+      border: 1px solid #ddd;
+      border-radius: 4px;
+      list-style: none;
+      padding: 0;
+      margin: 5px 0 0;
+      z-index: 100;
+    }
+    
+    .search-results li {
+      padding: 10px;
+      cursor: pointer;
+    }
+    
+    .search-results li:hover {
+      background-color: #f5f5f5;
+    }
+    
+    .weather-card {
+      display: flex;
+      align-items: center;
+      background: #f9f9f9;
+      padding: 20px;
+      border-radius: 8px;
+      margin: 20px 0;
+    }
+    
+    .temperature {
+      font-size: 3rem;
+      font-weight: bold;
+      margin-right: 30px;
+    }
+    
+    .forecast-container {
+      display: flex;
+      overflow-x: auto;
+      gap: 15px;
+      padding: 10px 0;
+    }
+    
+    .forecast-day {
+      min-width: 100px;
+      text-align: center;
+      background: #f9f9f9;
+      padding: 10px;
+      border-radius: 8px;
+    }
+    
+    .day-temp {
+      display: flex;
+      justify-content: center;
+      gap: 10px;
+      margin: 10px 0;
+    }
+    
+    .max {
+      font-weight: bold;
+    }
+    
+    .weather-icon img {
+      width: 40px;
+      height: 40px;
+    }
+    
+    @media (max-width: 600px) {
+      .weather-card {
+        flex-direction: column;
+        text-align: center;
+      }
+      
+      .temperature {
+        margin-right: 0;
+        margin-bottom: 15px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="app" class="weather-app">
+    <header>
+      <h1>Прогноз погоды</h1>
+      <div class="search-container">
+        <input
+          v-model="searchQuery"
+          @input="searchLocations"
+          placeholder="Введите название города..."
+        />
+        <ul v-if="searchResults.length" class="search-results">
+          <li
+            v-for="result in searchResults"
+            :key="result.id"
+            @click="selectLocation(result)"
+          >
+            {{ result.name }}, {{ result.country }}
+          </li>
+        </ul>
+      </div>
+    </header>
+
+    <main v-if="selectedLocation">
+      <section class="current-weather">
+        <h2>Текущая погода в {{ selectedLocation.name }}</h2>
+        <div class="weather-card">
+          <div class="temperature">
+            {{ Math.round(currentWeather.temperature) }}°C
+          </div>
+          <div class="details">
+            <div>Влажность: {{ currentWeather.humidity }}%</div>
+            <div>Ветер: {{ currentWeather.windspeed }} км/ч</div>
+            <div>Осадки: {{ currentWeather.precipitation }} мм</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="daily-forecast">
+        <h2>Прогноз на 7 дней</h2>
+        <div class="forecast-container">
+          <div v-for="day in dailyForecast" :key="day.date" class="forecast-day">
+            <div class="day-name">{{ formatDay(day.date) }}</div>
+            <div class="day-temp">
+              <span class="max">{{ Math.round(day.temperature_max) }}°</span>
+              <span class="min">{{ Math.round(day.temperature_min) }}°</span>
+            </div>
+            <div class="weather-icon">
+              <img :src="getWeatherIcon(day.weathercode)" :alt="day.weathercode" />
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <div v-else class="welcome-message">
+      <p>Введите название города для просмотра прогноза</p>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+  <script>
+    const { createApp } = Vue;
+    
+    createApp({
+      data() {
+        return {
+          searchQuery: '',
+          searchResults: [],
+          selectedLocation: null,
+          currentWeather: {
+            temperature: 0,
+            humidity: 0,
+            windspeed: 0,
+            precipitation: 0,
+            weathercode: 0
+          },
+          dailyForecast: [],
+          debounceTimer: null
+        }
+      },
+      methods: {
+        async searchLocations() {
+          if (this.debounceTimer) {
+            clearTimeout(this.debounceTimer);
+          }
+          
+          if (this.searchQuery.length < 3) {
+            this.searchResults = [];
+            return;
+          }
+
+          this.debounceTimer = setTimeout(async () => {
+            try {
+              const response = await fetch(
+                `https://geocoding-api.open-meteo.com/v1/search?name=${this.searchQuery}&count=10&language=ru&format=json`
+              );
+              const data = await response.json();
+              this.searchResults = data.results || [];
+            } catch (error) {
+              console.error('Ошибка при поиске местоположения:', error);
+              this.searchResults = [];
+            }
+          }, 300);
+        },
+        async selectLocation(location) {
+          this.selectedLocation = location;
+          this.searchResults = [];
+          this.searchQuery = `${location.name}, ${location.country}`;
+          
+          await this.fetchWeatherData(location.latitude, location.longitude);
+        },
+        async fetchWeatherData(latitude, longitude) {
+          try {
+            // Получение текущей погоды
+            const currentResponse = await fetch(
+              `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,relative_humidity_2m,precipitation,weather_code,wind_speed_10m`
+            );
+            const currentData = await currentResponse.json();
+            
+            this.currentWeather = {
+              temperature: currentData.current.temperature_2m,
+              humidity: currentData.current.relative_humidity_2m,
+              windspeed: currentData.current.wind_speed_10m,
+              precipitation: currentData.current.precipitation,
+              weathercode: currentData.current.weather_code
+            };
+
+            // Получение прогноза
+            const forecastResponse = await fetch(
+              `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto`
+            );
+            const forecastData = await forecastResponse.json();
+            
+            this.dailyForecast = forecastData.daily.time.map((date, index) => ({
+              date,
+              weathercode: forecastData.daily.weather_code[index],
+              temperature_max: forecastData.daily.temperature_2m_max[index],
+              temperature_min: forecastData.daily.temperature_2m_min[index]
+            })).slice(0, 7);
+          } catch (error) {
+            console.error('Ошибка при получении данных о погоде:', error);
+          }
+        },
+        formatDay(dateString) {
+          const days = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
+          const date = new Date(dateString);
+          return days[date.getDay()];
+        },
+        getWeatherIcon(weathercode) {
+          // Упрощенное сопоставление кодов погоды с иконками
+          const icons = {
+            sunny: 'https://cdn-icons-png.flaticon.com/512/979/979585.png',
+            cloudy: 'https://cdn-icons-png.flaticon.com/512/1146/1146869.png',
+            rainy: 'https://cdn-icons-png.flaticon.com/512/1163/1163624.png',
+            snowy: 'https://cdn-icons-png.flaticon.com/512/2315/2315309.png'
+          };
+          
+          if ([0, 1].includes(weathercode)) return icons.sunny;
+          if ([2, 3].includes(weathercode)) return icons.cloudy;
+          if ([61, 63, 65, 80, 81, 82].includes(weathercode)) return icons.rainy;
+          if ([71, 73, 75, 85, 86].includes(weathercode)) return icons.snowy;
+          return icons.cloudy;
+        }
+      }
+    }).mount('#app');
+  </script>
+</body>
+</html>
